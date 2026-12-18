@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, ShieldCheck, Check, CreditCard, Wallet, Smartphone, Building2, Tag, Loader2, Sparkles, AlertCircle } from 'lucide-react';
 import { CategoryType, Booking } from '../../types';
 import { PriceBreakdown, calculatePrice } from '../../utils/pricing';
 import { MOCK_OFFERS } from '../../data/mockData';
 import { BookingService } from '../../services/bookingService';
 import { paymentsApi } from '../../api/paymentsApi';
+import { useAuth } from '../../context/AuthContext';
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -56,10 +57,19 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discount: number } | null>(null);
   const [couponError, setCouponError] = useState('');
 
-  const profile = BookingService.getUserProfile();
-  const [customerName, setCustomerName] = useState(profile.name);
-  const [customerEmail, setCustomerEmail] = useState(profile.email);
-  const [customerPhone, setCustomerPhone] = useState(profile.phone);
+  const { user: authUser, isAuthenticated, openAuthModal } = useAuth();
+  const profile = authUser || BookingService.getUserProfile();
+  const [customerName, setCustomerName] = useState(profile.name || '');
+  const [customerEmail, setCustomerEmail] = useState(profile.email || '');
+  const [customerPhone, setCustomerPhone] = useState(profile.phone || '');
+
+  useEffect(() => {
+    if (isOpen && authUser) {
+      setCustomerName(authUser.name || '');
+      setCustomerEmail(authUser.email || '');
+      setCustomerPhone(authUser.phone || '');
+    }
+  }, [isOpen, authUser]);
 
   const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'CREDIT_CARD' | 'NET_BANKING' | 'WALLET'>('UPI');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -104,6 +114,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   const handlePay = async () => {
     setBookingError('');
+    if (!isAuthenticated) {
+      setBookingError('Please sign in first to complete your booking.');
+      openAuthModal('login');
+      return;
+    }
     if (!customerName || !customerEmail || !customerPhone) {
       setBookingError('Please fill in your contact information.');
       return;

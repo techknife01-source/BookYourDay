@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Star, ThumbsUp, CheckCircle, Image as ImageIcon, MessageSquare, AlertCircle, Send, X } from 'lucide-react';
 import { catalogApi } from '../../api/catalogApi';
+import { useAuth } from '../../context/AuthContext';
 
 interface Review {
   _id: string;
@@ -22,6 +23,7 @@ interface ReviewSectionProps {
 }
 
 export const ReviewSection: React.FC<ReviewSectionProps> = ({ itemId, itemType, itemTitle }) => {
+  const { isAuthenticated, openAuthModal } = useAuth();
   const [reviews, setReviews] = useState<Review[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [averageRating, setAverageRating] = useState<number>(5.0);
@@ -61,11 +63,15 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({ itemId, itemType, 
   }, [itemId]);
 
   const handleHelpful = async (reviewId: string) => {
+    if (!isAuthenticated) {
+      openAuthModal('login');
+      return;
+    }
     try {
       const res = await catalogApi.markReviewHelpful(reviewId);
       if (res && res.success) {
         setReviews((prev) =>
-          prev.map((r) => (r._id === reviewId ? { ...r, helpfulCount: (r.helpfulCount || 0) + 1 } : r))
+          prev.map((r) => (r._id === reviewId ? { ...r, helpfulCount: (res as any).helpfulCount ?? (r.helpfulCount || 0) + 1 } : r))
         );
       }
     } catch (err) {
@@ -75,6 +81,10 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({ itemId, itemType, 
 
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAuthenticated) {
+      openAuthModal('login');
+      return;
+    }
     if (!formTitle.trim() || !formComment.trim()) {
       setFormFeedback({ type: 'error', message: 'Please provide both a title and written comments for your review.' });
       return;
@@ -138,7 +148,13 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({ itemId, itemType, 
         </div>
 
         <button
-          onClick={() => setFormOpen(true)}
+          onClick={() => {
+            if (!isAuthenticated) {
+              openAuthModal('login');
+              return;
+            }
+            setFormOpen(true);
+          }}
           className="inline-flex items-center gap-2 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs px-5 py-3 rounded-2xl shadow-lg shadow-rose-900/30 transition-all self-start md:self-auto"
         >
           <MessageSquare className="w-4 h-4" />

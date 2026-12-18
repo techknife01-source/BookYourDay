@@ -130,6 +130,10 @@ export class BookingService {
   }
 
   static async getWishlistAsync(): Promise<{ id: string; category: CategoryType }[]> {
+    const hasToken = Boolean(localStorage.getItem('byd_auth_token'));
+    if (!hasToken) {
+      return this.getCachedWishlist();
+    }
     try {
       const wishlistRaw = await userApi.getWishlist();
       const mapped = wishlistRaw.map((entry) => {
@@ -149,6 +153,7 @@ export class BookingService {
 
   static async toggleWishlistAsync(id: string, category: CategoryType): Promise<boolean> {
     try {
+      const hasToken = Boolean(localStorage.getItem('byd_auth_token'));
       const current = this.getCachedWishlist();
       const exists = current.some((item) => item.id === id);
       let updated: { id: string; category: CategoryType }[];
@@ -156,12 +161,16 @@ export class BookingService {
       if (exists) {
         updated = current.filter((item) => item.id !== id);
         this.setCachedWishlist(updated);
-        await userApi.removeFromWishlist(id).catch(() => {});
+        if (hasToken) {
+          await userApi.removeFromWishlist(id).catch(() => {});
+        }
         return false;
       } else {
         updated = [...current, { id, category }];
         this.setCachedWishlist(updated);
-        await userApi.addToWishlist(id, category).catch(() => {});
+        if (hasToken) {
+          await userApi.addToWishlist(id, category).catch(() => {});
+        }
         return true;
       }
     } catch (err) {
@@ -247,7 +256,7 @@ export class BookingService {
 
   static getUserProfile(): UserProfile {
     try {
-      const stored = localStorage.getItem('byd_user') || localStorage.getItem('user');
+      const stored = localStorage.getItem('byd_user');
       if (stored && stored !== 'undefined' && stored !== 'null') {
         const parsed = JSON.parse(stored);
         if (parsed && parsed.id) {
@@ -256,6 +265,7 @@ export class BookingService {
             name: parsed.name || 'Alex Mercer',
             email: parsed.email || 'alex.mercer@example.com',
             phone: parsed.phone || '+91 9876543210',
+            role: parsed.role,
             walletBalance: typeof parsed.walletBalance === 'number' ? parsed.walletBalance : 2500,
             isMemberPlus: Boolean(parsed.isMemberPlus),
             savedCity: parsed.savedCity || this.getSavedCity()
@@ -267,12 +277,12 @@ export class BookingService {
     }
 
     return {
-      id: 'usr_101',
-      name: 'Alex Mercer',
-      email: 'alex.mercer@example.com',
-      phone: '+91 9876543210',
-      walletBalance: 2500,
-      isMemberPlus: true,
+      id: '',
+      name: '',
+      email: '',
+      phone: '',
+      walletBalance: 0,
+      isMemberPlus: false,
       savedCity: this.getSavedCity()
     };
   }

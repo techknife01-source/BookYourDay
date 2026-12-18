@@ -1,15 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Wallet, Sparkles, CheckCircle, Loader2 } from 'lucide-react';
+import { Wallet, Sparkles, CheckCircle, Loader2, Shield, AlertCircle } from 'lucide-react';
 import { BookingService } from '../services/bookingService';
+import { useAuth } from '../context/AuthContext';
 import { UserProfile } from '../types';
 
 export const ProfilePage: React.FC = () => {
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const { user: authUser, refreshUser } = useAuth();
+  const [profile, setProfile] = useState<UserProfile | null>(authUser);
   const [loading, setLoading] = useState<boolean>(true);
   const [isEditing, setIsEditing] = useState(false);
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
+  const [name, setName] = useState(authUser?.name || '');
+  const [email, setEmail] = useState(authUser?.email || '');
+  const [phone, setPhone] = useState(authUser?.phone || '');
+  const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -18,11 +21,12 @@ export const ProfilePage: React.FC = () => {
       try {
         const fetched = await BookingService.getUserProfileAsync();
         if (!mounted) return;
-        if (fetched) {
-          setProfile(fetched);
-          setName(fetched.name);
-          setEmail(fetched.email);
-          setPhone(fetched.phone);
+        const resolved = fetched || authUser;
+        if (resolved) {
+          setProfile(resolved);
+          setName(resolved.name);
+          setEmail(resolved.email);
+          setPhone(resolved.phone || '');
         }
       } catch (err) {
         console.error('Failed to load user profile:', err);
@@ -33,24 +37,33 @@ export const ProfilePage: React.FC = () => {
 
     loadProfile();
     return () => { mounted = false; };
-  }, []);
+  }, [authUser?.id]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile) return;
-    const updated = await BookingService.updateUserProfileAsync({ name, email, phone });
+    setStatusMessage(null);
+    const updated = await BookingService.updateUserProfileAsync({ name, phone });
     if (updated) {
       setProfile(updated);
       setIsEditing(false);
+      setStatusMessage({ type: 'success', text: 'Profile updated successfully.' });
+      await refreshUser();
+    } else {
+      setStatusMessage({ type: 'error', text: 'Failed to update profile.' });
     }
   };
 
   const handleAddWalletMoney = async () => {
     if (!profile) return;
+    setStatusMessage(null);
     const updated = await BookingService.updateUserProfileAsync({ walletBalance: (profile.walletBalance || 0) + 500 });
     if (updated) {
       setProfile(updated);
-      alert('₹500 added to your BYD Wallet!');
+      setStatusMessage({ type: 'success', text: '₹500 added to your BYD Wallet!' });
+      await refreshUser();
+    } else {
+      setStatusMessage({ type: 'error', text: 'Failed to add wallet funds.' });
     }
   };
 
@@ -83,6 +96,12 @@ export const ProfilePage: React.FC = () => {
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <h1 className="text-2xl font-black text-white">{profile.name}</h1>
+              {profile.role && (
+                <span className="bg-slate-800 border border-slate-700 text-slate-200 font-bold text-[10px] uppercase px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
+                  <Shield className="w-3 h-3 text-rose-400" />
+                  {profile.role}
+                </span>
+              )}
               {profile.isMemberPlus && (
                 <span className="bg-gradient-to-r from-amber-500 to-rose-500 text-white font-black text-[10px] uppercase px-2.5 py-0.5 rounded-full flex items-center gap-1">
                   <Sparkles className="w-3 h-3" />
@@ -102,6 +121,24 @@ export const ProfilePage: React.FC = () => {
         </button>
       </div>
 
+      {/* Status Feedback */}
+      {statusMessage && (
+        <div
+          className={`p-3.5 rounded-2xl flex items-center gap-2 text-xs font-semibold ${
+            statusMessage.type === 'success'
+              ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400'
+              : 'bg-rose-500/10 border border-rose-500/30 text-rose-400'
+          }`}
+        >
+          {statusMessage.type === 'success' ? (
+            <CheckCircle className="w-4 h-4 shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 shrink-0" />
+          )}
+          <span>{statusMessage.text}</span>
+        </div>
+      )}
+
       {/* Edit Form */}
       {isEditing && (
         <form onSubmit={handleSave} className="p-6 bg-slate-900/60 border border-slate-800 rounded-3xl space-y-4">
@@ -113,16 +150,17 @@ export const ProfilePage: React.FC = () => {
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+                required
                 className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
               />
             </div>
             <div>
-              <label className="text-[10px] font-bold text-slate-400 block mb-1">EMAIL</label>
+              <label className="text-[10px] font-bold text-slate-400 block mb-1">EMAIL (READ-ONLY)</label>
               <input
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+                disabled
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-400 cursor-not-allowed focus:outline-none"
               />
             </div>
             <div>

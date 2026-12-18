@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { TravelController } from '../controllers/travelController.js';
-import { authenticate } from '../middleware/authMiddleware.js';
+import { authenticate, requireRole } from '../middleware/authMiddleware.js';
 
 const router = Router();
 
@@ -15,9 +15,9 @@ router.get('/transfers/:id', TravelController.getTransferById);
 router.post('/transfers/reserve', authenticate, TravelController.createTransferBooking);
 
 // Partner Package & Transfer Management routes
-router.post('/partner/packages', authenticate, TravelController.createPartnerPackage);
-router.get('/partner/packages', authenticate, TravelController.getPartnerPackages);
-router.post('/partner/transfers', authenticate, TravelController.createPartnerTransfer);
-router.get('/partner/transfers', authenticate, TravelController.getPartnerTransfers);
+router.post('/partner/packages', authenticate, requireRole(['partner', 'admin']), TravelController.createPartnerPackage);
+router.get('/partner/packages', authenticate, requireRole(['partner', 'admin']), TravelController.getPartnerPackages);
+router.post('/partner/transfers', authenticate, requireRole(['partner', 'admin']), TravelController.createPartnerTransfer);
+router.get('/partner/transfers', authenticate, requireRole(['partner', 'admin']), TravelController.getPartnerTransfers);
 
 export default router;

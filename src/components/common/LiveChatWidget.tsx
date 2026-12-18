@@ -1,31 +1,60 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { MessageSquare, X, Send, Bot, ShieldCheck, Loader2 } from 'lucide-react';
+import { MessageSquare, X, Send, Bot, LogIn } from 'lucide-react';
 import apiClient from '../../api/client';
+import { useAuth } from '../../context/AuthContext';
 
 interface ChatMsg {
   _id: string;
-  senderRole: 'customer' | 'admin' | 'system';
+  senderRole: 'customer' | 'admin' | 'user' | 'system';
   senderName: string;
   message: string;
   createdAt: string;
 }
 
 export const LiveChatWidget: React.FC = () => {
+  const { isAuthenticated, user, openAuthModal } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [inputText, setInputText] = useState('');
-  const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const fetchMessages = async () => {
+    if (!isAuthenticated) {
+      setMessages([
+        {
+          _id: 'welcome_guest',
+          senderRole: 'system',
+          senderName: 'BookYourDay Helpdesk',
+          message: 'Hello! 👋 Sign in to start a live conversation with our support team about your bookings, refunds, or tickets.',
+          createdAt: new Date().toISOString()
+        }
+      ]);
+      return;
+    }
+
     try {
       const res = await apiClient.get('/chat/my');
       if (res.data && res.data.success && Array.isArray(res.data.data)) {
-        setMessages(res.data.data);
+        const list = res.data.data.map((m: any) => ({
+          ...m,
+          _id: m._id || m.id
+        }));
+        if (list.length > 0) {
+          setMessages(list);
+        } else {
+          setMessages([
+            {
+              _id: 'welcome_1',
+              senderRole: 'system',
+              senderName: 'BookYourDay Helpdesk',
+              message: `Hi ${user?.name || 'there'}! 👋 How can we help you today with ticket bookings, payments, or cancellations?`,
+              createdAt: new Date().toISOString()
+            }
+          ]);
+        }
       }
-    } catch (err) {
-      // If not logged in or offline, initialize standard greeting
+    } catch {
       if (messages.length === 0) {
         setMessages([
           {
@@ -43,10 +72,12 @@ export const LiveChatWidget: React.FC = () => {
   useEffect(() => {
     if (isOpen) {
       fetchMessages();
-      const interval = setInterval(fetchMessages, 5000);
-      return () => clearInterval(interval);
+      if (isAuthenticated) {
+        const interval = setInterval(fetchMessages, 5000);
+        return () => clearInterval(interval);
+      }
     }
-  }, [isOpen]);
+  }, [isOpen, isAuthenticated, user?.id]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -54,19 +85,22 @@ export const LiveChatWidget: React.FC = () => {
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim()) return;
+    if (!isAuthenticated) {
+      openAuthModal('login');
+      return;
+    }
+    if (!inputText.trim() || sending) return;
 
     const userText = inputText.trim();
     setInputText('');
 
-    // Optimistic user bubble
     const tempId = `temp_${Date.now()}`;
     setMessages((prev) => [
       ...prev,
       {
         _id: tempId,
         senderRole: 'customer',
-        senderName: 'You',
+        senderName: user?.name || 'You',
         message: userText,
         createdAt: new Date().toISOString()
       }
@@ -78,20 +112,6 @@ export const LiveChatWidget: React.FC = () => {
       if (res.data && res.data.success) {
         fetchMessages();
       }
-    } catch {
-      // Fallback assistant response
-      setTimeout(() => {
-        setMessages((prev) => [
-          ...prev,
-          {
-            _id: `reply_${Date.now()}`,
-            senderRole: 'admin',
-            senderName: 'Support Agent Priya',
-            message: `Thank you for your message: "${userText}". An agent will review your inquiry shortly. For urgent cancellation refunds, please check your My Tickets dashboard.`,
-            createdAt: new Date().toISOString()
-          }
-        ]);
-      }, 800);
     } finally {
       setSending(false);
     }
@@ -137,7 +157,7 @@ export const LiveChatWidget: React.FC = () => {
           {/* Messages Stream */}
           <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-[#020617]/50 text-xs">
             {messages.map((m) => {
-              const isMe = m.senderRole === 'customer';
+              const isMe = m.senderRole === 'customer' || m.senderRole === 'user';
               return (
                 <div
                   key={m._id}
@@ -163,22 +183,36 @@ export const LiveChatWidget: React.FC = () => {
           </div>
 
           {/* Input Form */}
-          <form onSubmit={handleSendMessage} className="p-3 bg-slate-950 border-t border-slate-800 flex items-center gap-2">
-            <input
-              type="text"
-              placeholder="Type your question..."
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-rose-500"
-            />
-            <button
-              type="submit"
-              disabled={sending || !inputText.trim()}
-              className="p-2.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white rounded-xl transition-all shadow-md"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          </form>
+          {isAuthenticated ? (
+            <form onSubmit={handleSendMessage} className="p-3 bg-slate-950 border-t border-slate-800 flex items-center gap-2">
+              <input
+                type="text"
+                placeholder="Type your question..."
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-rose-500"
+              />
+              <button
+                type="submit"
+                disabled={sending || !inputText.trim()}
+                className="p-2.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white rounded-xl transition-all shadow-md"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          ) : (
+            <div className="p-3 bg-slate-950 border-t border-slate-800 flex items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-400">Sign in to message support</span>
+              <button
+                type="button"
+                onClick={() => openAuthModal('login')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Sign In</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
     </>

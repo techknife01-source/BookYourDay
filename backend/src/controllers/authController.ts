@@ -1,23 +1,62 @@
 import { Request, Response } from 'express';
+import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { generateToken } from '../utils/jwtUtils.js';
 import { AuthRequest } from '../middleware/authMiddleware.js';
 import { UserModel } from '../models/User.js';
 import { getDatabaseStatus } from '../config/database.js';
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DEMO_EMAILS = ['alex.mercer@example.com', 'partner@bookyourday.com', 'admin@bookyourday.com'];
+
+function formatSafeUser(user: any) {
+  return {
+    id: user._id ? user._id.toString() : String(user.id || ''),
+    name: user.name,
+    email: user.email,
+    phone: user.phone || '',
+    role: user.role,
+    status: user.status || 'ACTIVE',
+    walletBalance: user.walletBalance || 0,
+    isMemberPlus: Boolean(user.isMemberPlus),
+    savedCity: user.savedCity || 'Asansol',
+    wishlist: Array.isArray(user.wishlist) ? user.wishlist : []
+  };
+}
+
 export class AuthController {
   /**
    * POST /api/auth/register
-   * Register a new user account with secure password hashing
+   * Register a new user account with secure password hashing.
+   * Role is strictly 'user'; elevated roles cannot be self-assigned during registration.
    */
   static async register(req: Request, res: Response) {
-    const { name, email, password, phone, role = 'user', savedCity = 'Asansol' } = req.body;
+    const { name, email, password, phone, savedCity = 'Asansol' } = req.body || {};
 
-    if (!email || !password || !name) {
+    if (!email || !password || !name || typeof name !== 'string' || typeof email !== 'string' || typeof password !== 'string') {
       return res.status(400).json({
         success: false,
         message: 'Name, email, and password are required for registration.',
         error: { code: 'MISSING_FIELDS' }
+      });
+    }
+
+    const cleanName = name.trim();
+    const cleanEmail = email.toLowerCase().trim();
+
+    if (!cleanName) {
+      return res.status(400).json({
+        success: false,
+        message: 'Full name cannot be empty.',
+        error: { code: 'INVALID_NAME' }
+      });
+    }
+
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a valid email address.',
+        error: { code: 'INVALID_EMAIL' }
       });
     }
 
@@ -29,7 +68,13 @@ export class AuthController {
       });
     }
 
-    const cleanEmail = String(email).toLowerCase().trim();
+    if (getDatabaseStatus() !== 'connected') {
+      return res.status(503).json({
+        success: false,
+        message: 'Database service unavailable. Cannot complete registration right now.',
+        error: { code: 'DATABASE_UNAVAILABLE' }
+      });
+    }
 
     try {
       const existingUser = await (UserModel as any).findOne({ email: cleanEmail });
@@ -43,23 +88,17 @@ export class AuthController {
 
       const passwordHash = await bcrypt.hash(password, 10);
 
-      // Only grant admin role if explicitly seeded admin email
-      let userRole: 'user' | 'partner' | 'admin' = 'user';
-      if (cleanEmail === 'admin@bookyourday.com') {
-        userRole = 'admin';
-      } else if (role === 'partner') {
-        userRole = 'partner';
-      }
-
+      // Ordinary registration ALWAYS creates a standard 'user' account
       const newUser = await (UserModel as any).create({
-        name: name.trim(),
+        name: cleanName,
         email: cleanEmail,
         passwordHash,
-        phone: phone ? String(phone).trim() : '',
-        role: userRole,
-        walletBalance: 250, // Welcome gift
+        phone: typeof phone === 'string' ? phone.trim() : '',
+        role: 'user',
+        status: 'ACTIVE',
+        walletBalance: 250,
         isMemberPlus: false,
-        savedCity: savedCity || 'Asansol',
+        savedCity: typeof savedCity === 'string' && savedCity.trim() ? savedCity.trim() : 'Asansol',
         wishlist: [],
         createdAt: new Date()
       });
@@ -71,32 +110,27 @@ export class AuthController {
         role: newUser.role
       });
 
-      const safeUserData = {
-        id: userId,
-        name: newUser.name,
-        email: newUser.email,
-        phone: newUser.phone,
-        role: newUser.role,
-        walletBalance: newUser.walletBalance,
-        isMemberPlus: newUser.isMemberPlus,
-        savedCity: newUser.savedCity,
-        wishlist: newUser.wishlist || []
-      };
-
-      const responseData = {
-        ...safeUserData,
-        user: safeUserData,
-        token
-      };
+      const safeUserData = formatSafeUser(newUser);
 
       return res.status(201).json({
         success: true,
         message: 'Registration successful! Welcome to Book Your Day.',
         token,
-        data: responseData,
-        user: safeUserData
+        user: safeUserData,
+        data: {
+          user: safeUserData,
+          token
+        }
       });
     } catch (error: any) {
+      if (error?.code === 11000) {
+        return res.status(409).json({
+          success: false,
+          message: 'An account with this email address already exists. Please log in.',
+          error: { code: 'EMAIL_EXISTS' }
+        });
+      }
+
       return res.status(500).json({
         success: false,
         message: 'Registration failed. Please try again.',
@@ -107,12 +141,16 @@ export class AuthController {
 
   /**
    * POST /api/auth/login
-   * Login with email and password or demo credentials
+   * Authenticate with email and password.
+   * Never auto-creates accounts for arbitrary emails or when DB is unavailable.
    */
   static async login(req: Request, res: Response) {
-    const { email, password, phone, name } = req.body;
+    const { email, password, phone } = req.body || {};
 
-    if (!email && !phone) {
+    const cleanEmail = typeof email === 'string' ? email.toLowerCase().trim() : '';
+    const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
+
+    if (!cleanEmail && !cleanPhone) {
       return res.status(400).json({
         success: false,
         message: 'Email or phone number is required.',
@@ -120,7 +158,15 @@ export class AuthController {
       });
     }
 
-    if (!password) {
+    if (cleanEmail && !EMAIL_REGEX.test(cleanEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter a valid email address.',
+        error: { code: 'INVALID_EMAIL' }
+      });
+    }
+
+    if (!password || typeof password !== 'string') {
       return res.status(400).json({
         success: false,
         message: 'Password is required to sign in.',
@@ -128,140 +174,120 @@ export class AuthController {
       });
     }
 
-    const cleanEmail = (email || '').toLowerCase().trim();
-    const DEMO_EMAILS = ['alex.mercer@example.com', 'partner@bookyourday.com', 'admin@bookyourday.com'];
+    if (getDatabaseStatus() !== 'connected') {
+      return res.status(503).json({
+        success: false,
+        message: 'Authentication service unavailable: database connection is offline.',
+        error: { code: 'DATABASE_UNAVAILABLE' }
+      });
+    }
 
     try {
-      let user: any = null;
-      if (getDatabaseStatus() === 'connected') {
-        user = await (UserModel as any).findOne({
-          $or: [{ email: cleanEmail }, ...(phone ? [{ phone }] : [])]
-        });
+      const lookupClauses: any[] = [];
+      if (cleanEmail) lookupClauses.push({ email: cleanEmail });
+      if (cleanPhone) lookupClauses.push({ phone: cleanPhone });
 
-        if (user) {
-          // Verify password if password exists on user
-          if (user.passwordHash) {
-            const passwordMatches = await bcrypt.compare(password, user.passwordHash);
-            if (!passwordMatches) {
-              return res.status(401).json({
-                success: false,
-                message: 'Invalid password. Please verify your credentials.',
-                error: { code: 'INVALID_CREDENTIALS' }
-              });
-            }
-          } else {
-            // Upgrade legacy account with password
-            user.passwordHash = await bcrypt.hash(password, 10);
-            await user.save();
-          }
-        } else {
-          // User not found in database:
-          // Only allow auto-seeding for designated demo accounts with official demo password
-          if (DEMO_EMAILS.includes(cleanEmail)) {
-            if (password !== 'password123') {
-              return res.status(401).json({
-                success: false,
-                message: 'Invalid password. Please verify your credentials.',
-                error: { code: 'INVALID_CREDENTIALS' }
-              });
-            }
+      let user: any = await (UserModel as any).findOne(
+        lookupClauses.length === 1 ? lookupClauses[0] : { $or: lookupClauses }
+      );
 
-            const passwordHash = await bcrypt.hash('password123', 10);
-            const userRole = cleanEmail === 'admin@bookyourday.com' ? 'admin' : cleanEmail.includes('partner') ? 'partner' : 'user';
-            const demoName = cleanEmail.includes('admin') ? 'System Admin' : cleanEmail.includes('partner') ? 'Venue Partner' : 'Alex Mercer';
+      if (user) {
+        if (user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
+          return res.status(403).json({
+            success: false,
+            message: 'Your account is suspended or deactivated. Please contact support.',
+            error: { code: 'ACCOUNT_DISABLED' }
+          });
+        }
 
-            user = await (UserModel as any).create({
-              name: name || demoName,
-              email: cleanEmail,
-              passwordHash,
-              phone: phone || (userRole === 'admin' ? '+91 9000000000' : userRole === 'partner' ? '+91 9832100000' : '+91 9876543210'),
-              role: userRole,
-              walletBalance: userRole === 'admin' ? 50000 : userRole === 'partner' ? 12500 : 2500,
-              isMemberPlus: true,
-              savedCity: 'Asansol',
-              wishlist: []
-            });
-          } else {
-            // Nonexistent user - never create fake users or silently authenticate
-            return res.status(401).json({
-              success: false,
-              message: 'No account found with this email address. Please register.',
-              error: { code: 'USER_NOT_FOUND', details: 'No registered user matches the provided email' }
-            });
-          }
+        if (!user.passwordHash) {
+          return res.status(401).json({
+            success: false,
+            message: 'Invalid account credentials. Please contact support or re-register.',
+            error: { code: 'INVALID_CREDENTIALS' }
+          });
+        }
+
+        const passwordMatches = await bcrypt.compare(password, user.passwordHash);
+        if (!passwordMatches) {
+          return res.status(401).json({
+            success: false,
+            message: 'Invalid password. Please verify your credentials.',
+            error: { code: 'INVALID_CREDENTIALS' }
+          });
         }
       } else {
-        // In-memory fallback
-        if (DEMO_EMAILS.includes(cleanEmail) || cleanEmail === 'alex.mercer@example.com') {
-          if (password !== 'password123') {
-            return res.status(401).json({
-              success: false,
-              message: 'Invalid password. Please verify your credentials.',
-              error: { code: 'INVALID_CREDENTIALS' }
-            });
-          }
-          user = {
-            _id: cleanEmail.includes('admin') ? 'usr_dev_admin' : cleanEmail.includes('partner') ? 'usr_dev_partner' : 'usr_dev_101',
-            name: name || (cleanEmail.includes('admin') ? 'System Admin' : cleanEmail.includes('partner') ? 'Venue Partner' : 'Alex Mercer'),
+        // Non-production convenience bootstrap strictly for the 3 official demo accounts ONLY
+        const isProduction = process.env.NODE_ENV === 'production';
+        if (!isProduction && cleanEmail && DEMO_EMAILS.includes(cleanEmail) && password === 'password123') {
+          const passwordHash = await bcrypt.hash('password123', 10);
+          const userRole = cleanEmail === 'admin@bookyourday.com' ? 'admin' : cleanEmail.includes('partner') ? 'partner' : 'user';
+          const demoName = cleanEmail.includes('admin') ? 'System Admin' : cleanEmail.includes('partner') ? 'Grand Cineplex Partner' : 'Alex Mercer';
+
+          user = await (UserModel as any).create({
+            name: demoName,
             email: cleanEmail,
-            phone: phone || '+1 (555) 234-5678',
-            role: cleanEmail === 'admin@bookyourday.com' ? 'admin' : cleanEmail.includes('partner') ? 'partner' : 'user',
-            walletBalance: 450,
+            passwordHash,
+            phone: userRole === 'admin' ? '+91 9000000000' : userRole === 'partner' ? '+91 9832100000' : '+91 9876543210',
+            role: userRole,
+            status: 'ACTIVE',
+            walletBalance: userRole === 'admin' ? 50000 : userRole === 'partner' ? 12500 : 2500,
             isMemberPlus: true,
             savedCity: 'Asansol',
             wishlist: []
-          };
+          });
         } else {
           return res.status(401).json({
             success: false,
-            message: 'No account found with this email address. Please register.',
-            error: { code: 'USER_NOT_FOUND', details: 'No registered user matches the provided email' }
+            message: 'No account found with these credentials. Please check your email or register.',
+            error: { code: 'USER_NOT_FOUND', details: 'No registered user matches the provided credentials' }
           });
         }
       }
 
-      const userId = user._id ? user._id.toString() : user.id;
-
+      const userId = user._id.toString();
       const token = generateToken({
         userId,
         email: user.email,
         role: user.role
       });
 
-      const safeUserData = {
-        id: userId,
-        name: user.name,
-        email: user.email,
-        phone: user.phone || '',
-        role: user.role,
-        walletBalance: user.walletBalance || 0,
-        isMemberPlus: user.isMemberPlus || false,
-        savedCity: user.savedCity || 'Asansol',
-        wishlist: user.wishlist || []
-      };
-
-      const responseData = {
-        ...safeUserData,
-        user: safeUserData,
-        token
-      };
+      const safeUserData = formatSafeUser(user);
 
       return res.json({
         success: true,
-        message: `Welcome back, ${user.name}!`,
+        message: `Welcome back, ${safeUserData.name}!`,
         token,
-        data: responseData,
-        user: safeUserData
+        user: safeUserData,
+        data: {
+          user: safeUserData,
+          token
+        }
       });
     } catch (error: any) {
       return res.status(500).json({
         success: false,
-        message: 'Authentication failed',
+        message: 'Authentication failed. Please try again.',
         error: { code: 'AUTH_ERROR', details: error?.message }
       });
     }
   }
 
+  /**
+   * POST /api/auth/logout
+   * Acknowledge client logout
+   */
+  static async logout(_req: Request, res: Response) {
+    return res.json({
+      success: true,
+      message: 'Signed out successfully.'
+    });
+  }
+
+  /**
+   * GET /api/auth/me
+   * Return the authoritative authenticated user profile from MongoDB
+   */
   static async getMe(req: Request, res: Response) {
     const authReq = req as AuthRequest;
     const userId = authReq.user?.userId;
@@ -275,9 +301,17 @@ export class AuthController {
       });
     }
 
+    if (getDatabaseStatus() !== 'connected') {
+      return res.status(503).json({
+        success: false,
+        message: 'Database service unavailable.',
+        error: { code: 'DATABASE_UNAVAILABLE' }
+      });
+    }
+
     try {
       let user = null;
-      if (userId && userId.length === 24) {
+      if (userId && mongoose.isValidObjectId(userId)) {
         user = await (UserModel as any).findById(userId);
       }
       if (!user && email) {
@@ -285,29 +319,27 @@ export class AuthController {
       }
 
       if (!user) {
-        return res.status(404).json({
+        return res.status(401).json({
           success: false,
           message: 'Authenticated user profile not found',
           error: { code: 'USER_NOT_FOUND', details: 'User not found in MongoDB' }
         });
       }
 
-      const safeUserData = {
-        id: user._id ? user._id.toString() : user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone || '',
-        role: user.role,
-        walletBalance: user.walletBalance || 0,
-        isMemberPlus: user.isMemberPlus || false,
-        savedCity: user.savedCity || 'Asansol',
-        wishlist: user.wishlist || []
-      };
+      if (user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
+        return res.status(403).json({
+          success: false,
+          message: 'Your account is suspended or deactivated. Please contact support.',
+          error: { code: 'ACCOUNT_DISABLED' }
+        });
+      }
+
+      const safeUserData = formatSafeUser(user);
 
       return res.json({
         success: true,
-        data: safeUserData,
-        user: safeUserData
+        user: safeUserData,
+        data: safeUserData
       });
     } catch (error: any) {
       return res.status(500).json({

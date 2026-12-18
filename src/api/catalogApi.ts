@@ -84,12 +84,24 @@ export const catalogApi = {
     try {
       const res = await apiClient.get<ApiResponse<any>>(`/reviews/item/${itemId}`);
       if (res.data && res.data.success && res.data.data) {
-        return res.data.data;
+        const raw = res.data.data;
+        const reviews = (raw.reviews || []).map((r: any) => ({
+          ...r,
+          _id: r._id || r.id,
+          title: r.title || ''
+        }));
+        const stats = raw.stats || {};
+        return {
+          reviews,
+          total: raw.total ?? stats.totalReviews ?? reviews.length,
+          averageRating: raw.averageRating ?? stats.averageRating ?? 0,
+          distribution: raw.distribution ?? stats.distribution ?? { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }
+        };
       }
-      return { reviews: [], total: 0, averageRating: 5, distribution: {} };
+      return { reviews: [], total: 0, averageRating: 0, distribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 } };
     } catch (err) {
       console.warn('catalogApi getReviews error:', err);
-      return { reviews: [], total: 0, averageRating: 5, distribution: {} };
+      return { reviews: [], total: 0, averageRating: 0, distribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 } };
     }
   },
 

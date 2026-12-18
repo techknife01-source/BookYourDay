@@ -21,6 +21,7 @@ import { TravelPackageModel } from '../models/TravelPackage.js';
 import { TravelTransferModel } from '../models/TravelTransfer.js';
 import { ReviewModel } from '../models/Review.js';
 import { NotificationModel } from '../models/Notification.js';
+import { PartnerModel } from '../models/Partner.js';
 
 export async function runSeed() {
   console.log('🌱 [Seed] Initializing seed script for Book Your Day database...');
@@ -61,7 +62,8 @@ export async function runSeed() {
       TravelPackageModel.deleteMany({}),
       TravelTransferModel.deleteMany({}),
       ReviewModel.deleteMany({}),
-      NotificationModel.deleteMany({})
+      NotificationModel.deleteMany({}),
+      PartnerModel.deleteMany({})
     ]);
 
     // 2. Seed Users with hashed password ('password123')
@@ -908,10 +910,30 @@ export async function runSeed() {
       }
     ]);
 
-    // 12. Seed Hotels & Room Types
-    console.log('🏨 [Seed] Seeding Hotels & Room Types...');
+    // 12. Seed Partner Profile & Hotels & Room Types
+    console.log('🏨 [Seed] Seeding Partner Profile, Hotels & Room Types...');
     const partnerUser = users.find((u) => u.role === 'partner');
-    const partnerId = partnerUser ? partnerUser._id.toString() : 'partner_seed_123';
+    let partnerId = 'partner_seed_123';
+    if (partnerUser) {
+      const partnerDoc = await PartnerModel.create({
+        userId: partnerUser._id.toString(),
+        businessName: 'Grand Cineplex & Resorts',
+        businessType: 'Cinema',
+        description: 'Premier cinema, live events, and hospitality partner across Asansol & Kolkata.',
+        email: partnerUser.email,
+        phone: partnerUser.phone || '+91 9832100000',
+        address: 'GT Road, Galaxy Mall, 3rd Floor',
+        city: 'Asansol',
+        state: 'West Bengal',
+        country: 'India',
+        status: 'APPROVED',
+        verified: true,
+        totalListings: 4,
+        totalTicketsSold: 0,
+        totalRevenue: 0
+      });
+      partnerId = partnerDoc._id.toString();
+    }
 
     const hotel1 = await HotelModel.create({
       partnerId,
