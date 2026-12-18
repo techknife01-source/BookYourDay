@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Bell, CheckCheck, Ticket, Tag, Clock, X } from 'lucide-react';
 import { NotificationItem } from '../../types';
 import { BookingService } from '../../services/bookingService';
+import apiClient from '../../api/client';
+import { useAuth } from '../../context/AuthContext';
 
 interface NotificationDrawerProps {
   isOpen: boolean;
@@ -9,19 +11,51 @@ interface NotificationDrawerProps {
 }
 
 export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({ isOpen, onClose }) => {
+  const { isAuthenticated } = useAuth();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
   useEffect(() => {
-    if (isOpen) {
-      setNotifications(BookingService.getNotifications());
+    if (!isOpen) return;
+
+    let mounted = true;
+    async function loadNotifs() {
+      if (isAuthenticated) {
+        try {
+          const res = await apiClient.get('/notifications');
+          if (mounted && res.data?.success && Array.isArray(res.data.data)) {
+            const mapped: NotificationItem[] = res.data.data.map((n: any) => ({
+              id: n.id || n._id,
+              title: n.title,
+              message: n.message,
+              timestamp: n.createdAt ? new Date(n.createdAt).toLocaleString() : 'Recent',
+              type: (n.type || 'system').toLowerCase(),
+              isRead: Boolean(n.isRead),
+              link: n.link
+            }));
+            setNotifications(mapped);
+            return;
+          }
+        } catch {
+          // Fall back to local notifications on error
+        }
+      }
+      if (mounted) {
+        setNotifications(BookingService.getNotifications());
+      }
     }
-  }, [isOpen]);
+
+    loadNotifs();
+    return () => { mounted = false; };
+  }, [isOpen, isAuthenticated]);
 
   if (!isOpen) return null;
 
-  const handleMarkAllRead = () => {
+  const handleMarkAllRead = async () => {
     BookingService.markNotificationsRead();
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    if (isAuthenticated) {
+      await apiClient.patch('/notifications/read-all', {}).catch(() => null);
+    }
   };
 
   const getIcon = (type: NotificationItem['type']) => {

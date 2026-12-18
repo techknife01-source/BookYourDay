@@ -49,14 +49,24 @@ export class PartnerController {
       });
     }
 
-    const validBusinessTypes = ['Cinema', 'Event', 'Sports', 'Attraction', 'Restaurant', 'Experience', 'Hotel', 'Travel', 'Transfer'];
-    const isTypeValid = validBusinessTypes.some(
-      t => t.toLowerCase() === String(businessType).trim().toLowerCase()
-    );
-    if (!isTypeValid) {
+    const businessTypeMap: Record<string, string> = {
+      cinema: 'Cinema',
+      event: 'Event',
+      event_organizer: 'Event',
+      sports: 'Sports',
+      sports_venue: 'Sports',
+      attraction: 'Attraction',
+      restaurant: 'Restaurant',
+      experience: 'Experience',
+      hotel: 'Hotel',
+      travel: 'Travel',
+      transfer: 'Transfer'
+    };
+    const normalizedBusinessType = businessTypeMap[String(businessType).trim().toLowerCase()];
+    if (!normalizedBusinessType) {
       return res.status(400).json({
         success: false,
-        message: `Invalid businessType. Must be one of: ${validBusinessTypes.join(', ')}`
+        message: 'Invalid businessType. Must be one of: Cinema, Event, Sports, Attraction, Restaurant, Experience, Hotel, Travel, Transfer'
       });
     }
 
@@ -64,7 +74,7 @@ export class PartnerController {
       let partner = await PartnerModel.findOne({ userId });
       if (partner) {
         partner.businessName = businessName;
-        partner.businessType = businessType;
+        partner.businessType = normalizedBusinessType;
         if (description) partner.description = description;
         partner.email = email;
         if (phone) partner.phone = phone;
@@ -79,7 +89,7 @@ export class PartnerController {
         partner = await PartnerModel.create({
           userId,
           businessName,
-          businessType,
+          businessType: normalizedBusinessType,
           description,
           email,
           phone,
@@ -94,15 +104,14 @@ export class PartnerController {
         });
       }
 
-      await UserModel.updateOne({ _id: userId }, { $set: { role: 'partner' } }).catch(() => null);
-
+      // Do NOT immediately escalate role to partner before admin approval (and never downgrade admin).
       await AuditLogModel.create({
         actorUserId: userId,
-        actorRole: authReq.user?.role || 'partner',
+        actorRole: authReq.user?.role || 'user',
         action: 'partner_application',
         targetId: partner._id.toString(),
         targetType: 'Partner',
-        details: { businessName, businessType, status: partner.status },
+        details: { businessName, businessType: normalizedBusinessType, status: partner.status },
         timestamp: new Date()
       }).catch(() => null);
 
@@ -958,6 +967,14 @@ export class PartnerController {
       }
       partner.updatedAt = new Date();
       await partner.save();
+
+      // Grant partner role ONLY upon explicit admin approval (preserving admin role if already admin)
+      if (status === 'APPROVED') {
+        await UserModel.updateOne(
+          { _id: partner.userId, role: { $ne: 'admin' } },
+          { $set: { role: 'partner' } }
+        ).catch(() => null);
+      }
 
       // If partner is suspended or rejected, pause their published listings
       if (status === 'SUSPENDED' || status === 'REJECTED') {

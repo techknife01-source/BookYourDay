@@ -51,7 +51,7 @@ export class UserController {
   static async updateProfile(req: Request, res: Response) {
     const authReq = req as AuthRequest;
     const userId = authReq.user?.userId;
-    const { name, phone, savedCity, isMemberPlus, walletBalance } = req.body;
+    const { name, phone, savedCity, walletBalance } = req.body || {};
 
     if (!userId) {
       return res.status(401).json({ success: false, message: 'Unauthorized' });
@@ -67,12 +67,21 @@ export class UserController {
         return res.status(404).json({ success: false, message: 'User not found' });
       }
 
-      if (name !== undefined) user.name = name;
-      if (phone !== undefined) user.phone = phone;
-      if (savedCity !== undefined) user.savedCity = savedCity;
-      if (isMemberPlus !== undefined) user.isMemberPlus = isMemberPlus;
-      if (walletBalance !== undefined && Number.isFinite(Number(walletBalance))) {
-        user.walletBalance = Number(walletBalance);
+      if (typeof name === 'string' && name.trim()) user.name = name.trim();
+      if (typeof phone === 'string') user.phone = phone.trim();
+      if (typeof savedCity === 'string' && savedCity.trim()) user.savedCity = savedCity.trim();
+
+      // Only allow bounded incremental demo wallet top-ups (max +₹500 per request)
+      if (walletBalance !== undefined) {
+        const nextVal = Number(walletBalance);
+        const currentVal = Number(user.walletBalance || 0);
+        if (!Number.isFinite(nextVal) || nextVal < currentVal || nextVal - currentVal > 500) {
+          return res.status(400).json({
+            success: false,
+            message: 'Invalid wallet adjustment. Only ₹500 top-up increments are permitted.'
+          });
+        }
+        user.walletBalance = nextVal;
       }
 
       await user.save();
@@ -86,6 +95,7 @@ export class UserController {
           email: user.email,
           phone: user.phone,
           role: user.role,
+          status: user.status,
           walletBalance: user.walletBalance,
           isMemberPlus: user.isMemberPlus,
           savedCity: user.savedCity,

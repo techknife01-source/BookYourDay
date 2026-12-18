@@ -13,10 +13,13 @@ export interface ClientResponse<T = any> {
   status: number;
 }
 
+export const AUTH_TOKEN_KEY = 'byd_auth_token';
+export const AUTH_USER_KEY = 'byd_user';
+
 export function resolveApiBaseUrl(): string {
-  // Read VITE_API_URL from Vite environment if available
+  // Read VITE_API_URL or VITE_API_BASE_URL from Vite environment if available
   const metaEnv: any = (typeof import.meta !== 'undefined' && (import.meta as any).env) || {};
-  const envUrl = (metaEnv.VITE_API_URL ? String(metaEnv.VITE_API_URL) : '').trim();
+  const envUrl = String(metaEnv.VITE_API_URL || metaEnv.VITE_API_BASE_URL || '').trim();
 
   let base = envUrl;
   if (!base) {
@@ -76,13 +79,32 @@ export class ApiClient {
 
   private getToken(): string | null {
     try {
-      const token = localStorage.getItem('byd_auth_token') || localStorage.getItem('token');
+      const token = localStorage.getItem(AUTH_TOKEN_KEY);
       if (token && token.trim() !== '' && token !== 'undefined' && token !== 'null') {
         return token.trim();
       }
       return null;
     } catch {
       return null;
+    }
+  }
+
+  private handleAuthError(url: string, status: number): void {
+    // Only clear stored session on 401 from non-credential endpoints
+    const isAuthCredentialRoute = url.includes('/auth/login') || url.includes('/auth/register');
+    if (status === 401 && !isAuthCredentialRoute) {
+      try {
+        const hadToken = Boolean(localStorage.getItem(AUTH_TOKEN_KEY));
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+        localStorage.removeItem(AUTH_USER_KEY);
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+        if (hadToken && typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('byd_session_expired'));
+        }
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -112,6 +134,7 @@ export class ApiClient {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      this.handleAuthError(requestUrl, res.status);
       const err: any = new Error(data.message || `Request failed with status ${res.status}`);
       err.response = { data, status: res.status };
       throw err;
@@ -128,6 +151,7 @@ export class ApiClient {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      this.handleAuthError(requestUrl, res.status);
       const err: any = new Error(data.message || `Request failed with status ${res.status}`);
       err.response = { data, status: res.status };
       throw err;
@@ -144,6 +168,7 @@ export class ApiClient {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      this.handleAuthError(requestUrl, res.status);
       const err: any = new Error(data.message || `Request failed with status ${res.status}`);
       err.response = { data, status: res.status };
       throw err;
@@ -160,6 +185,7 @@ export class ApiClient {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      this.handleAuthError(requestUrl, res.status);
       const err: any = new Error(data.message || `Request failed with status ${res.status}`);
       err.response = { data, status: res.status };
       throw err;
@@ -175,6 +201,7 @@ export class ApiClient {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      this.handleAuthError(requestUrl, res.status);
       const err: any = new Error(data.message || `Request failed with status ${res.status}`);
       err.response = { data, status: res.status };
       throw err;

@@ -3,12 +3,14 @@ import { Heart, Loader2, ArrowRightLeft, X, Check, Star, MapPin, ExternalLink } 
 import { useNavigate } from 'react-router-dom';
 import { BookingService } from '../services/bookingService';
 import { catalogApi } from '../api/catalogApi';
+import { useAuth } from '../context/AuthContext';
 import { MovieCard } from '../components/cards/MovieCard';
 import { EventCard } from '../components/cards/EventCard';
 import { Movie, EventItem, CatalogItem } from '../types';
 
 export const WishlistPage: React.FC = () => {
   const navigate = useNavigate();
+  const { user, isAuthenticated } = useAuth();
   const [wishlistItems, setWishlistItems] = useState<{ id: string; category: string }[]>([]);
   const [allSavedItems, setAllSavedItems] = useState<CatalogItem[]>([]);
   const [movies, setMovies] = useState<Movie[]>([]);
@@ -97,7 +99,7 @@ export const WishlistPage: React.FC = () => {
 
   useEffect(() => {
     loadWishlistData();
-  }, []);
+  }, [user?.id, isAuthenticated]);
 
   const totalCount = allSavedItems.length;
 

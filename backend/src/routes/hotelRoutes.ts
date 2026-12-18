@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { HotelController } from '../controllers/hotelController.js';
-import { authenticate } from '../middleware/authMiddleware.js';
+import { authenticate, requireRole } from '../middleware/authMiddleware.js';
 
 const router = Router();
 
@@ -12,10 +12,10 @@ router.get('/:id', HotelController.getHotelById);
 router.post('/reserve', authenticate, HotelController.createHotelBooking);
 
 // Partner hotel management routes
-router.post('/partner', authenticate, HotelController.createHotelPartner);
-router.get('/partner/my', authenticate, HotelController.getPartnerHotels);
-router.post('/partner/room-types', authenticate, HotelController.createRoomTypePartner);
-router.get('/partner/room-types/:hotelId', authenticate, HotelController.getPartnerRoomTypes);
-router.get('/partner/reservations', authenticate, HotelController.getPartnerReservations);
+router.post('/partner', authenticate, requireRole(['partner', 'admin']), HotelController.createHotelPartner);
+router.get('/partner/my', authenticate, requireRole(['partner', 'admin']), HotelController.getPartnerHotels);
+router.post('/partner/room-types', authenticate, requireRole(['partner', 'admin']), HotelController.createRoomTypePartner);
+router.get('/partner/room-types/:hotelId', authenticate, requireRole(['partner', 'admin']), HotelController.getPartnerRoomTypes);
+router.get('/partner/reservations', authenticate, requireRole(['partner', 'admin']), HotelController.getPartnerReservations);
 
 export default router;

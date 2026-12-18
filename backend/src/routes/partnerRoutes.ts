@@ -6,14 +6,14 @@ const router = Router();
 
 // Partner onboarding & profile
 router.post('/apply', authenticate, PartnerController.applyPartner);
-router.get('/me', authenticate, PartnerController.getPartnerProfile);
+router.get('/me', authenticate, requireRole(['partner', 'admin']), PartnerController.getPartnerProfile);
 
 // Partner dashboard & statistics
-router.get('/stats', authenticate, PartnerController.getDashboard);
-router.get('/dashboard', authenticate, PartnerController.getDashboard);
+router.get('/stats', authenticate, requireRole(['partner', 'admin']), PartnerController.getDashboard);
+router.get('/dashboard', authenticate, requireRole(['partner', 'admin']), PartnerController.getDashboard);
 
 // Partner listing management
-router.get('/listings', authenticate, PartnerController.getListings);
+router.get('/listings', authenticate, requireRole(['partner', 'admin']), PartnerController.getListings);
 router.post('/listings', authenticate, requireRole(['partner', 'admin']), PartnerController.createListing);
 router.put('/listings/:category/:id', authenticate, requireRole(['partner', 'admin']), PartnerController.updateListing);
 router.delete('/listings/:category/:id', authenticate, requireRole(['partner', 'admin']), PartnerController.deleteListing);

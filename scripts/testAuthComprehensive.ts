@@ -1,221 +1,236 @@
 import express from 'express';
 import mongoose from 'mongoose';
-import { connectDB } from '../backend/src/config/db.js';
+import jwt from 'jsonwebtoken';
+import { MongoMemoryServer } from 'mongodb-memory-server';
 import { runSeed } from '../backend/src/seed/seed.js';
 import apiRoutes from '../backend/src/routes/apiRoutes.js';
+import { env } from '../backend/src/config/env.js';
+import { UserModel } from '../backend/src/models/User.js';
 
-function post(url: string, body: any, token?: string): Promise<{ status: number; body: any }> {
-  return fetch(url, {
-    method: 'POST',
+async function reqJson(method: string, url: string, body?: any, token?: string): Promise<{ status: number; body: any }> {
+  const res = await fetch(url, {
+    method,
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
     },
-    body: JSON.stringify(body)
-  }).then(async (res) => {
-    const data = await res.json().catch(() => ({}));
-    return { status: res.status, body: data };
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {})
   });
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, body: data };
 }
 
-function get(url: string, token?: string): Promise<{ status: number; body: any }> {
-  return fetch(url, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-    }
-  }).then(async (res) => {
-    const data = await res.json().catch(() => ({}));
-    return { status: res.status, body: data };
-  });
+function assert(cond: boolean, message: string) {
+  if (!cond) {
+    throw new Error(`ASSERTION FAILED: ${message}`);
+  }
 }
 
 async function runTests() {
-  console.log('====================================================');
-  console.log('🧪 BookYourDay - Authentication Suite Verification');
-  console.log('====================================================\n');
+  console.log('================================================================');
+  console.log('🧪 BookYourDay - Comprehensive Backend Auth & RBAC Test Suite');
+  console.log('================================================================\n');
 
-  // Step 1: Connect to Database & Seed
-  console.log('📦 Step 1: Connecting to isolated Test Database & Seeding...');
-  let memServer: any = null;
-  let connected = await connectDB();
-  if (!connected) {
-    const { MongoMemoryServer } = await import('mongodb-memory-server');
-    memServer = await MongoMemoryServer.create();
-    const memUri = memServer.getUri();
-    await mongoose.connect(memUri, { dbName: 'book-your-day-test' });
-    connected = true;
-    console.log(`✅ Connected to test MongoMemoryServer at ${memUri}`);
-  }
-  await runSeed();
-  console.log('✅ Database connected and seeded with demo accounts.\n');
-
-  // Step 2: Launch Test Server
-  const app = express();
-  app.use(express.json());
-  const resolvedApiRoutes = (apiRoutes as any).default || apiRoutes;
-  app.use('/api', resolvedApiRoutes);
-
-  const server = app.listen(0);
-  const address = server.address() as any;
-  const baseUrl = `http://127.0.0.1:${address.port}/api`;
-  console.log(`🌐 Test API Server listening at ${baseUrl}\n`);
-
-  let userToken = '';
-  let partnerToken = '';
-  let adminToken = '';
+  let memServer: MongoMemoryServer | null = null;
+  let server: any = null;
 
   try {
-    // 1. Valid user login
-    console.log('TEST 1: Valid User Login (Alex Mercer)');
-    const res1 = await post(`${baseUrl}/auth/login`, {
+    memServer = await MongoMemoryServer.create();
+    const memUri = memServer.getUri();
+    await mongoose.connect(memUri, { dbName: 'book-your-day-auth-test' });
+    await runSeed();
+
+    const app = express();
+    app.use(express.json());
+    const resolvedApiRoutes = (apiRoutes as any).default || apiRoutes;
+    app.use('/api', resolvedApiRoutes);
+
+    server = app.listen(0);
+    const address = server.address() as any;
+    const baseUrl = `http://127.0.0.1:${address.port}/api`;
+    console.log(`🌐 Isolated Test API listening at ${baseUrl}\n`);
+
+    let passed = 0;
+    const pass = (name: string, detail: string) => {
+      passed++;
+      console.log(`  ✅ [${passed}] ${name}: ${detail}`);
+    };
+
+    // 1. Successful registration (and verify role cannot be self-escalated)
+    const regEmail = `qa.register.${Date.now()}@example.com`;
+    const regRes = await reqJson('POST', `${baseUrl}/auth/register`, {
+      name: 'QA Registered User',
+      email: regEmail,
+      password: 'Password123!',
+      phone: '+91 9811122233',
+      role: 'admin' // attempted privilege escalation must be ignored
+    });
+    assert(regRes.status === 201 && regRes.body.success === true, `Expected 201 on register, got ${regRes.status}`);
+    assert(regRes.body.user?.role === 'user' && regRes.body.data?.user?.role === 'user', 'Registered role must strictly be "user"');
+    assert(Boolean(regRes.body.token && regRes.body.data?.token), 'JWT token must be issued in root and data envelope');
+    pass('Registration & Role Lock', `Created ${regEmail} with locked role="user" despite role="admin" in body`);
+
+    // 2. Duplicate registration rejected (409)
+    const dupRegRes = await reqJson('POST', `${baseUrl}/auth/register`, {
+      name: 'Duplicate User',
+      email: regEmail,
+      password: 'Password123!'
+    });
+    assert(dupRegRes.status === 409 && dupRegRes.body.success === false, `Expected 409 on duplicate email, got ${dupRegRes.status}`);
+    pass('Duplicate Registration Rejected', `HTTP 409 returned: ${dupRegRes.body.message}`);
+
+    // 3. Register with admin@bookyourday.com rejected (409) or blocked from elevation
+    const adminRegRes = await reqJson('POST', `${baseUrl}/auth/register`, {
+      name: 'Fake Admin',
+      email: 'admin@bookyourday.com',
+      password: 'Password123!'
+    });
+    assert(adminRegRes.status === 409, `Expected 409 on existing admin email, got ${adminRegRes.status}`);
+    pass('Admin Registration Collision Prevented', 'HTTP 409 returned for seeded admin email');
+
+    // 4. Valid user login
+    const userLogin = await reqJson('POST', `${baseUrl}/auth/login`, {
       email: 'alex.mercer@example.com',
       password: 'password123'
     });
+    assert(userLogin.status === 200 && userLogin.body.success === true, 'Alex Mercer login failed');
+    const userToken = userLogin.body.token;
+    assert(userLogin.body.user?.role === 'user' && userLogin.body.data?.user?.id, 'User data envelope incomplete');
+    pass('Valid User Login', `Alex Mercer authenticated (role=${userLogin.body.user.role})`);
 
-    if (res1.status === 200 && res1.body.success === true && res1.body.token && (res1.body.user?.name || res1.body.data?.name)) {
-      userToken = res1.body.token;
-      const userName = res1.body.user?.name || res1.body.data?.name;
-      const userRole = res1.body.user?.role || res1.body.data?.role;
-      console.log('  ✅ PASS: HTTP 200, Token issued, User:', userName, 'Role:', userRole);
-      console.log('  Data envelope check: data.token exists:', Boolean(res1.body.data?.token), 'data.user exists:', Boolean(res1.body.data?.user));
-    } else {
-      console.error('  ❌ FAIL: Status:', res1.status, res1.body);
-      process.exit(1);
-    }
-
-    // 2. Invalid password
-    console.log('\nTEST 2: Invalid Password');
-    const res2 = await post(`${baseUrl}/auth/login`, {
-      email: 'alex.mercer@example.com',
-      password: 'wrongpassword'
+    // 5. Missing password returns HTTP 400
+    const missingPass = await reqJson('POST', `${baseUrl}/auth/login`, {
+      email: 'alex.mercer@example.com'
     });
+    assert(missingPass.status === 400 && missingPass.body.success === false, `Expected 400, got ${missingPass.status}`);
+    pass('Missing Password Validation', `HTTP 400 returned: ${missingPass.body.message}`);
 
-    if (res2.status === 401 && res2.body.success === false && res2.body.error?.code === 'INVALID_CREDENTIALS') {
-      console.log('  ✅ PASS: HTTP 401 correctly returned for invalid password:', res2.body.message);
-    } else {
-      console.error('  ❌ FAIL: Status:', res2.status, res2.body);
-      process.exit(1);
-    }
+    // 6. Invalid password returns HTTP 401
+    const badPass = await reqJson('POST', `${baseUrl}/auth/login`, {
+      email: 'alex.mercer@example.com',
+      password: 'WrongPassword!'
+    });
+    assert(badPass.status === 401 && badPass.body.success === false, `Expected 401, got ${badPass.status}`);
+    pass('Invalid Password Rejected', `HTTP 401 returned: ${badPass.body.message}`);
 
-    // 3. Nonexistent email
-    console.log('\nTEST 3: Nonexistent Email (Must return 401 and NOT auto-create user)');
-    const res3 = await post(`${baseUrl}/auth/login`, {
-      email: 'completely_nonexistent_user_987654@test.com',
+    // 7. Nonexistent email returns HTTP 401 and does NOT auto-create user in DB
+    const ghostEmail = `nonexistent.${Date.now()}@nowhere.test`;
+    const ghostLogin = await reqJson('POST', `${baseUrl}/auth/login`, {
+      email: ghostEmail,
       password: 'password123'
     });
+    assert(ghostLogin.status === 401 && ghostLogin.body.success === false, `Expected 401, got ${ghostLogin.status}`);
+    const ghostInDb = await UserModel.findOne({ email: ghostEmail });
+    assert(!ghostInDb, 'Nonexistent user must NEVER be auto-created in MongoDB');
+    pass('Nonexistent Email Rejected & DB Clean', `HTTP 401 returned and no fake user created`);
 
-    if (res3.status === 401 && res3.body.success === false && res3.body.error?.code === 'USER_NOT_FOUND') {
-      console.log('  ✅ PASS: HTTP 401 correctly returned for nonexistent email:', res3.body.message);
-    } else {
-      console.error('  ❌ FAIL: Nonexistent email did not return 401! Status:', res3.status, res3.body);
-      process.exit(1);
-    }
-
-    // 4. User demo login
-    console.log('\nTEST 4: User Demo Login (alex.mercer@example.com)');
-    const res4 = await post(`${baseUrl}/auth/login`, {
-      email: 'alex.mercer@example.com',
-      password: 'password123'
-    });
-
-    if (res4.status === 200 && (res4.body.user?.role === 'user' || res4.body.data?.role === 'user')) {
-      console.log('  ✅ PASS: Demo User verified with role "user"');
-    } else {
-      console.error('  ❌ FAIL: Demo User failed:', res4.body);
-      process.exit(1);
-    }
-
-    // 5. Partner demo login
-    console.log('\nTEST 5: Partner Demo Login (partner@bookyourday.com)');
-    const res5 = await post(`${baseUrl}/auth/login`, {
+    // 8. Partner login
+    const partnerLogin = await reqJson('POST', `${baseUrl}/auth/login`, {
       email: 'partner@bookyourday.com',
       password: 'password123'
     });
+    assert(partnerLogin.status === 200 && partnerLogin.body.user?.role === 'partner', 'Partner login failed');
+    const partnerToken = partnerLogin.body.token;
+    pass('Partner Login', `Authenticated ${partnerLogin.body.user.name} (role=partner)`);
 
-    if (res5.status === 200 && (res5.body.user?.role === 'partner' || res5.body.data?.role === 'partner')) {
-      partnerToken = res5.body.token;
-      console.log('  ✅ PASS: Demo Partner verified with role "partner"');
-    } else {
-      console.error('  ❌ FAIL: Demo Partner failed:', res5.body);
-      process.exit(1);
-    }
-
-    // 6. Admin demo login
-    console.log('\nTEST 6: Admin Demo Login (admin@bookyourday.com)');
-    const res6 = await post(`${baseUrl}/auth/login`, {
+    // 9. Admin login
+    const adminLogin = await reqJson('POST', `${baseUrl}/auth/login`, {
       email: 'admin@bookyourday.com',
       password: 'password123'
     });
+    assert(adminLogin.status === 200 && adminLogin.body.user?.role === 'admin', 'Admin login failed');
+    const adminToken = adminLogin.body.token;
+    pass('Admin Login', `Authenticated ${adminLogin.body.user.name} (role=admin)`);
 
-    if (res6.status === 200 && (res6.body.user?.role === 'admin' || res6.body.data?.role === 'admin')) {
-      adminToken = res6.body.token;
-      console.log('  ✅ PASS: Demo Admin verified with role "admin"');
-    } else {
-      console.error('  ❌ FAIL: Demo Admin failed:', res6.body);
-      process.exit(1);
-    }
+    // 10. JWT validation via /auth/me
+    const meUser = await reqJson('GET', `${baseUrl}/auth/me`, undefined, userToken);
+    assert(meUser.status === 200 && meUser.body.user?.email === 'alex.mercer@example.com', '/auth/me failed');
+    pass('Session Endpoint (/api/auth/me)', 'Valid token returned authoritative MongoDB profile');
 
-    // 7. Token persistence / protected route access
-    console.log('\nTEST 7: Token Validation on Protected Route (GET /api/users/profile)');
-    const res7 = await get(`${baseUrl}/users/profile`, userToken);
+    // 11. Expired JWT rejected (401)
+    const expiredToken = jwt.sign(
+      { userId: userLogin.body.user.id, email: 'alex.mercer@example.com', role: 'user' },
+      env.JWT_SECRET,
+      { expiresIn: -10 }
+    );
+    const expiredRes = await reqJson('GET', `${baseUrl}/auth/me`, undefined, expiredToken);
+    assert(expiredRes.status === 401 && expiredRes.body.success === false, `Expected 401 for expired token, got ${expiredRes.status}`);
+    pass('Expired JWT Rejected', `HTTP 401 returned: ${expiredRes.body.message}`);
 
-    if (res7.status === 200 && res7.body.success === true && res7.body.data?.email) {
-      console.log('  ✅ PASS: Protected profile accessed with JWT. User:', res7.body.data.name, 'Email:', res7.body.data.email, 'Role:', res7.body.data.role);
-    } else {
-      console.error('  ❌ FAIL: Protected profile failed:', res7.status, res7.body);
-      process.exit(1);
-    }
+    // 12. Corrupted / tampered JWT rejected (401)
+    const tamperedRes = await reqJson('GET', `${baseUrl}/auth/me`, undefined, `${userToken.slice(0, -5)}xxxxx`);
+    const undefinedRes = await reqJson('GET', `${baseUrl}/auth/me`, undefined, 'undefined');
+    assert(tamperedRes.status === 401 && undefinedRes.status === 401, 'Corrupted tokens must return 401');
+    pass('Corrupted & Tampered JWTs Rejected', 'HTTP 401 returned for both tampered signature and "undefined" string');
 
-    // 8. Logout / Subsequent protected route access without token
-    console.log('\nTEST 8: Protected Route Access Without Token (Simulating Post-Logout)');
-    const res8 = await get(`${baseUrl}/users/profile`);
+    // 13. Role Authorization Enforcement
+    // User cannot access admin or partner dashboards
+    const userOnAdmin = await reqJson('GET', `${baseUrl}/admin/metrics`, undefined, userToken);
+    const userOnPartnerStats = await reqJson('GET', `${baseUrl}/partner/stats`, undefined, userToken);
+    const userOnPartnerMe = await reqJson('GET', `${baseUrl}/partner/me`, undefined, userToken);
+    assert(userOnAdmin.status === 403, `Expected 403 for user->admin, got ${userOnAdmin.status}`);
+    assert(userOnPartnerStats.status === 403 && userOnPartnerMe.status === 403, 'Expected 403 for user->partner');
+    // Partner cannot access admin
+    const partnerOnAdmin = await reqJson('GET', `${baseUrl}/admin/metrics`, undefined, partnerToken);
+    assert(partnerOnAdmin.status === 403, `Expected 403 for partner->admin, got ${partnerOnAdmin.status}`);
+    // Partner CAN access partner dashboard
+    const partnerOnStats = await reqJson('GET', `${baseUrl}/partner/stats`, undefined, partnerToken);
+    assert(partnerOnStats.status === 200 && partnerOnStats.body.success === true, `Expected 200 for partner->partner/stats, got ${partnerOnStats.status}`);
+    // Admin CAN access admin dashboard
+    const adminOnMetrics = await reqJson('GET', `${baseUrl}/admin/metrics`, undefined, adminToken);
+    assert(adminOnMetrics.status === 200 && adminOnMetrics.body.success === true, `Expected 200 for admin->admin/metrics, got ${adminOnMetrics.status}`);
+    pass('RBAC Matrix Verified', 'User blocked (403) from Partner & Admin; Partner blocked (403) from Admin; Partner & Admin allowed their scopes');
 
-    if (res8.status === 401 && res8.body.success === false) {
-      console.log('  ✅ PASS: Access denied (HTTP 401) without token post-logout:', res8.body.message);
-    } else {
-      console.error('  ❌ FAIL: Protected route allowed access without token! Status:', res8.status);
-      process.exit(1);
-    }
+    // 14. Spoofed JWT role claim overridden by authoritative DB role
+    const spoofedAdminToken = jwt.sign(
+      { userId: userLogin.body.user.id, email: 'alex.mercer@example.com', role: 'admin' },
+      env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const spoofedAttempt = await reqJson('GET', `${baseUrl}/admin/metrics`, undefined, spoofedAdminToken);
+    assert(spoofedAttempt.status === 403, `Expected 403 when JWT role claim spoofed, got ${spoofedAttempt.status}`);
+    pass('Authoritative DB Role Check', 'Tampered role="admin" JWT for normal user rejected with HTTP 403');
 
-    // 9. Protected route with corrupted "undefined" token
-    console.log('\nTEST 9: Protected Route With Corrupted "undefined" Token');
-    const res9 = await get(`${baseUrl}/users/profile`, 'undefined');
+    // 15. Profile mass-assignment blocked (cannot inflate wallet arbitrarily)
+    const walletTamper = await reqJson('PATCH', `${baseUrl}/users/profile`, { walletBalance: 999999, role: 'admin' }, userToken);
+    assert(walletTamper.status === 400, `Expected 400 for arbitrary wallet tampering, got ${walletTamper.status}`);
+    const safeProfileUpdate = await reqJson('PATCH', `${baseUrl}/users/profile`, { name: 'Alex Mercer QA' }, userToken);
+    assert(safeProfileUpdate.status === 200 && safeProfileUpdate.body.data?.role === 'user', 'Safe profile update failed');
+    pass('Profile Mass Assignment Blocked', 'Arbitrary walletBalance/role tamper rejected; safe fields updated cleanly');
 
-    if (res9.status === 401 && res9.body.success === false) {
-      console.log('  ✅ PASS: Corrupted "undefined" token correctly rejected with HTTP 401');
-    } else {
-      console.error('  ❌ FAIL: Corrupted token not rejected! Status:', res9.status);
-      process.exit(1);
-    }
+    // 16. Suspended user blocked from login and API
+    await UserModel.updateOne({ email: regEmail }, { $set: { status: 'SUSPENDED' } });
+    const suspendedLogin = await reqJson('POST', `${baseUrl}/auth/login`, { email: regEmail, password: 'Password123!' });
+    const suspendedMe = await reqJson('GET', `${baseUrl}/auth/me`, undefined, regRes.body.token);
+    assert(suspendedLogin.status === 403 && suspendedMe.status === 403, 'Suspended user must receive 403 on login and protected routes');
+    pass('Suspended Account Blocked', 'HTTP 403 enforced on both login and existing active token');
 
-    // 10. Partner and Admin protected access
-    console.log('\nTEST 10: Partner and Admin Token Validation');
-    const partnerProfile = await get(`${baseUrl}/users/profile`, partnerToken);
-    const adminProfile = await get(`${baseUrl}/users/profile`, adminToken);
+    // 17. Logout & missing token protected access
+    const logoutRes = await reqJson('POST', `${baseUrl}/auth/logout`, {}, userToken);
+    const unauthProtected = await reqJson('GET', `${baseUrl}/bookings/my`);
+    assert(logoutRes.status === 200 && unauthProtected.status === 401, 'Logout / unauthenticated access check failed');
+    pass('Logout & Protected Route Isolation', 'Logout succeeded (200); unauthenticated /bookings/my blocked (401)');
 
-    if (partnerProfile.status === 200 && partnerProfile.body.data?.role === 'partner' &&
-        adminProfile.status === 200 && adminProfile.body.data?.role === 'admin') {
-      console.log('  ✅ PASS: Partner & Admin role identities strictly preserved and verified.');
-    } else {
-      console.error('  ❌ FAIL: Partner or Admin profile verification failed');
-      process.exit(1);
-    }
+    // 18. Disconnected DB returns 503 cleanly (no fake in-memory user!)
+    await mongoose.disconnect();
+    const dbDownLogin = await reqJson('POST', `${baseUrl}/auth/login`, {
+      email: 'alex.mercer@example.com',
+      password: 'password123'
+    });
+    assert(dbDownLogin.status === 503 && dbDownLogin.body.success === false, `Expected 503 when DB disconnected, got ${dbDownLogin.status}`);
+    pass('Missing DB Handled Cleanly', 'HTTP 503 returned when DB offline (no fake in-memory fallback)');
 
-    console.log('\n====================================================');
-    console.log('🎉 ALL 10 AUTHENTICATION TESTS PASSED WITH 100% SUCCESS!');
-    console.log('====================================================\n');
+    console.log(`\n🎉 ALL ${passed}/18 BACKEND AUTH, SECURITY & RBAC TESTS PASSED!`);
   } finally {
-    server.close();
-    if (memServer) {
+    if (server) server.close();
+    if (mongoose.connection.readyState === 1) {
       await mongoose.disconnect();
-      await memServer.stop();
     }
+    if (memServer) await memServer.stop();
   }
 }
 
 runTests().catch((err) => {
-  console.error('Fatal test error:', err);
+  console.error('\n❌ TEST SUITE FAILED:', err);
   process.exit(1);
 });

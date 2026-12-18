@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Building2, Calendar, Plus, CheckCircle, ShieldAlert, Clock, RefreshCw, DollarSign, Ticket, AlertTriangle, Layers, Tag, ArrowUpRight, BarChart3, UserCheck, XCircle } from 'lucide-react';
 import { partnerApi, PartnerProfile, PartnerStats, PartnerListing, PartnerBooking } from '../api/partnerApi';
+import { useAuth } from '../context/AuthContext';
 
 export const PartnerDashboard: React.FC = () => {
+  const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [partner, setPartner] = useState<PartnerProfile | null>(null);
   const [stats, setStats] = useState<PartnerStats | null>(null);
@@ -13,10 +15,10 @@ export const PartnerDashboard: React.FC = () => {
   // Application form state
   const [applyForm, setApplyForm] = useState({
     businessName: '',
-    businessType: 'EVENT_ORGANIZER',
+    businessType: 'Event',
     description: '',
-    email: '',
-    phone: '',
+    email: user?.email || '',
+    phone: user?.phone || '',
     address: '',
     city: 'Asansol'
   });
@@ -67,7 +69,7 @@ export const PartnerDashboard: React.FC = () => {
 
   useEffect(() => {
     fetchPartnerData();
-  }, []);
+  }, [user?.id]);
 
   const handleApply = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,12 +164,14 @@ export const PartnerDashboard: React.FC = () => {
                 onChange={(e) => setApplyForm({ ...applyForm, businessType: e.target.value })}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-teal-500"
               >
-                <option value="CINEMA">Cinema & Theatre Operator</option>
-                <option value="EVENT_ORGANIZER">Event & Concert Organizer</option>
-                <option value="SPORTS_VENUE">Sports Arena & Tournament</option>
-                <option value="ATTRACTION">Theme Park & Attraction</option>
-                <option value="RESTAURANT">Dining & Fine Restaurant</option>
-                <option value="EXPERIENCE">Adventure & Experience Provider</option>
+                <option value="Cinema">Cinema & Theatre Operator</option>
+                <option value="Event">Event & Concert Organizer</option>
+                <option value="Sports">Sports Arena & Tournament</option>
+                <option value="Attraction">Theme Park & Attraction</option>
+                <option value="Restaurant">Dining & Fine Restaurant</option>
+                <option value="Experience">Adventure & Experience Provider</option>
+                <option value="Hotel">Hotel & Resort Partner</option>
+                <option value="Travel">Travel Package Operator</option>
               </select>
             </div>
 
